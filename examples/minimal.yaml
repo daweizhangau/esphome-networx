@@ -1,0 +1,52 @@
+# Minimal example: alarm panel, zones and status in Home Assistant.
+# See full.yaml for virtual zones, sirens, clock sync and panel setup from YAML.
+
+esphome:
+  name: alarm-system
+  friendly_name: Alarm system
+
+esp32:
+  variant: esp32
+  framework:
+    type: esp-idf
+
+external_components:
+  - source: github://daweizhangau/esphome-networx
+    components: [networx]
+
+logger:
+
+api:
+  encryption:
+    key: !secret api_encryption_key
+
+ota:
+  - platform: esphome
+
+wifi:
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password
+
+networx:
+  rx_pin: GPIO16
+  tx_pin:
+    number: GPIO17
+    inverted: true       # GPIO high = transistor on = DATA pulled low
+  zones:                 # each zone also gets a bypass switch
+    - { zone: 1, name: Front door, device_class: door }
+    - { zone: 2, name: Hallway, device_class: motion }
+
+alarm_control_panel:
+  - platform: networx
+    name: Alarm
+
+binary_sensor:
+  - { platform: networx, partition_flag: ready, name: Ready to arm }
+  - { platform: networx, system: ac_power, name: Mains power, device_class: power }
+
+text_sensor:
+  - { platform: networx, type: event, name: Last event }
+  - { platform: networx, type: troubles, name: Troubles }
+
+switch:
+  - { platform: networx, type: chime, name: Chime }
