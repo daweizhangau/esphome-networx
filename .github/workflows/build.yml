@@ -1,0 +1,45 @@
+name: Build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  compile:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { example: minimal.yaml, receiver_mode: none }
+          - { example: full.yaml, receiver_mode: shared }
+          - { example: full.yaml, receiver_mode: emulate }   # the ESP acts as the wireless receiver
+    name: ${{ matrix.example }} (${{ matrix.receiver_mode }})
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/cache@v4
+        with:
+          path: ~/.platformio
+          key: platformio-${{ runner.os }}-${{ hashFiles('examples/*.yaml') }}
+          restore-keys: platformio-${{ runner.os }}-
+      - name: Install ESPHome
+        run: pip install esphome
+      - name: Prepare the example
+        working-directory: examples
+        run: |
+          # build the component from this checkout, not from GitHub
+          sed -i 's|  - source: github://daweizhangau/esphome-networx|  - source: { type: local, path: ../components }|' ${{ matrix.example }}
+          if [ "${{ matrix.receiver_mode }}" = emulate ]; then
+            sed -i 's|    mode: shared|    mode: emulate|; /{ address: 35, name: Wireless receiver/d; /bus_device: 35,/d' ${{ matrix.example }}
+          fi
+          printf 'wifi_ssid: ci\nwifi_password: ci-placeholder\napi_encryption_key: "%s"\n' "$(openssl rand -base64 32)" > secrets.yaml
+      - name: Validate
+        working-directory: examples
+        run: esphome config ${{ matrix.example }} > /dev/null
+      - name: Compile
+        working-directory: examples
+        run: esphome compile ${{ matrix.example }}

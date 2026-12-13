@@ -1,0 +1,175 @@
+# Full example: every feature of esphome-networx on a NetworX / Hills Reliance panel.
+# Names and entities are placeholders. Start from minimal.yaml if you only want the basics.
+# Copy next to your secrets.yaml and adjust zones, entities, addresses and pins.
+
+substitutions:
+  name: alarm-system
+
+esphome:
+  name: ${name}
+  friendly_name: Alarm system
+
+esp32:
+  variant: esp32
+  framework:
+    type: esp-idf
+
+external_components:
+  - source: github://daweizhangau/esphome-networx
+    components: [networx]
+  # while developing locally:
+  # - source: { type: local, path: ../components }
+
+logger:
+
+api:
+  encryption:
+    key: !secret api_encryption_key
+
+ota:
+  - platform: esphome
+
+wifi:
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password
+
+time:
+  - platform: homeassistant
+    id: ha_time
+
+# A spare relay that closes a spare wired zone input on the panel (see virtual_zones).
+# switch:
+#   - platform: gpio
+#     id: spare_zone_relay
+#     pin: GPIO25
+#     internal: true
+
+networx:
+  rx_pin: GPIO16
+  tx_pin:
+    number: GPIO17
+    inverted: true       # GPIO high = transistor on = DATA pulled low
+  address: 193           # the ESP's own module address; keypad range, see README
+
+  # Report virtual zones to the panel as wireless receiver zones (no wiring).
+  # shared: a receiver is enrolled at this address. emulate: no receiver; the ESP acts as one.
+  receiver:
+    address: 35
+    mode: shared
+
+  # Modules already on the bus. The ESP avoids their addresses and reports whether they answer.
+  bus_devices:
+    - { address: 192, name: Touchscreen keypad, type: keypad }
+    - { address: 35, name: Wireless receiver, type: wireless_receiver }
+
+  # Names for user numbers in events (the panel stores none). 99 = commands from this ESP.
+  user_names:
+    1: Owner
+    99: Home Assistant
+
+  clock_sync:
+    time_id: ha_time
+    max_drift: 30s       # sync when the panel clock is more than 30 s off (also catches DST)
+
+  # Zones wired to the panel (or its own wireless sensors). Each gets a bypass switch.
+  # zone_type / areas: panel settings written by "Apply zone setup" (see the README).
+  zones:
+    - zone: 1
+      name: Front door
+      device_class: door
+      zone_type: 3       # Entry/Exit Delay 1, active in partial, chime
+    - zone: 2
+      name: Hallway
+      device_class: motion
+      zone_type: 6       # Handover: delayed after an entry zone, bypassed in partial
+      # A second sensor for automations: stays on for 2 min after the last movement.
+      motion:
+        name: Hallway occupied
+        off_delay: 2min
+    - zone: 3
+      name: Living room
+      device_class: motion
+      zone_type: 15      # Instant, bypassed in partial
+      bypass:
+        name: Living room bypass (night)
+
+  # Home Assistant sensors turned into panel zones (reported through the wireless receiver).
+  virtual_zones:
+    - zone: 4
+      name: Back entrance
+      device_class: door
+      entities:
+        - binary_sensor.back_door_contact
+        - binary_sensor.laundry_motion
+        - binary_sensor.kitchen_motion
+      min_sensors: 2     # fault only when 2 of the 3 report within the window
+      window: 60s
+      unavailable: trouble
+      zone_type: 3
+      areas: [1]
+    - zone: 5
+      name: Garage (Zigbee)
+      device_class: garage_door
+      entities: [binary_sensor.garage_door_contact]
+      zone_type: 15
+
+  # Home Assistant sirens that sound with the panel and are restored afterwards.
+  ha_sirens:
+    partitions: [1]
+    chime_zones: [1, 4]
+    sirens:
+      - switch: switch.indoor_siren
+        alarm:             # set before sounding, put back afterwards
+          select.indoor_siren_melody: "6"
+          number.indoor_siren_duration: 600
+          select.indoor_siren_volume: high
+        chime:             # a short, quiet tone when a chime zone opens
+          select.indoor_siren_melody: "1"
+          number.indoor_siren_duration: 2
+          select.indoor_siren_volume: low
+        chime_duration: 3s
+
+# Type the installer code here, then press "Apply zone setup". Kept in RAM for one use only.
+text:
+  - { platform: networx, name: Installer code }
+
+alarm_control_panel:
+  - platform: networx
+    name: Alarm
+    partition: 1
+
+binary_sensor:
+  - { platform: networx, zone: 1, zone_type: tamper, name: Front door tamper, device_class: tamper, entity_category: diagnostic }
+  - { platform: networx, zone: 3, zone_type: low_battery, name: Living room sensor battery, device_class: battery, entity_category: diagnostic }
+  - { platform: networx, zone: 3, zone_type: lost, name: Living room sensor lost, device_class: problem, entity_category: diagnostic }
+  - { platform: networx, partition_flag: ready, name: Ready to arm }
+  - { platform: networx, partition_flag: siren, name: Siren, device_class: sound }
+  - { platform: networx, partition_flag: fire, name: Fire, device_class: smoke }
+  - { platform: networx, system: ac_power, name: Mains power, device_class: power }
+  - { platform: networx, system: low_battery, name: Panel battery low, device_class: battery }
+  - { platform: networx, system: box_tamper, name: Panel box tamper, device_class: tamper }
+  - { platform: networx, bus: bus_ok, name: Bus connected, device_class: connectivity, entity_category: diagnostic }
+  - { platform: networx, bus: enrolled, name: Enrolled on panel, entity_category: diagnostic }
+  - { platform: networx, bus_device: 35, name: Wireless receiver online, device_class: connectivity, entity_category: diagnostic }
+
+text_sensor:
+  - { platform: networx, type: event, name: Last event }
+  - { platform: networx, type: open_zones, name: Open zones }
+  - { platform: networx, type: troubles, name: Troubles }
+  - { platform: networx, type: panel_time, name: Panel clock, entity_category: diagnostic }
+  - { platform: networx, type: zone_setup, name: Zone setup status, entity_category: diagnostic }
+
+sensor:
+  - { platform: networx, type: last_user, name: Last user }
+  - { platform: networx, type: clock_drift, name: Panel clock drift }
+
+switch:
+  - { platform: networx, type: chime, name: Chime }
+  - { platform: networx, type: ha_sirens, name: Home Assistant sirens follow alarm, entity_category: config }
+
+button:
+  - { platform: networx, action: sync_clock, name: Sync panel clock, entity_category: config }
+  - { platform: networx, action: apply_zone_setup, name: Apply zone setup, entity_category: config }
+  - { platform: networx, action: siren_chime_test, name: Test sirens (chime) }
+  - { platform: networx, action: silence_ha_sirens, name: Silence Home Assistant sirens }
+  - { platform: networx, action: smoke_reset, name: Reset smoke detectors }
