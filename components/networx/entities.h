@@ -87,6 +87,11 @@ class NetworXAlarmPanel : public alarm_control_panel::AlarmControlPanel, public 
         republish_();
         return;
     }
+    // Never send a disarm to a disarmed panel: on some NetworX panels "code + off" toggles.
+    if (disarm && this->get_state() == alarm_control_panel::ACP_STATE_DISARMED) {
+      republish_();
+      return;
+    }
     std::string code = call.get_code().has_value() ? *call.get_code() : "";
     const uint8_t part = partition_;
     auto send = [this, fn, part]() {
