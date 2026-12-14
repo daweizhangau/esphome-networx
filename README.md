@@ -255,7 +255,7 @@ Then, with the panel disarmed, type the installer code into **Installer code** a
 **Apply zone setup**:
 
 1. The ESP reads the panel's zone types and areas. If they already match, it stops and writes nothing.
-2. Otherwise it enters programming, checks your code against the one stored in the panel, writes only the changed settings and leaves programming. A wrong code makes it leave at once without writing.
+2. Otherwise it asks the panel to check your code (as a keypad does), and only if the panel accepts it enters programming, writes only the changed settings and leaves programming. A wrong code is refused before programming is entered, and nothing is written.
 3. **Zone setup status** shows each step and the result. Leaving programming makes the panel re-enrol its modules, as after a keypad session.
 
 Zone type numbers on a Hills Reliance (from its manual): 1–5 entry/exit delay (3 = delay 1,

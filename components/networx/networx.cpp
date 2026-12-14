@@ -1334,37 +1334,29 @@ void NetworXComponent::setup_plan_() {
       return;
     }
   }
-  // The panel does not check the installer code when a keypad enters programming (the keypad
-  // does), and outside programming it hides feature 1 (the Go To Program Code). So the ESP
-  // enters programming, reads feature 1, and compares it with the typed code before writing
-  // anything; on a mismatch it leaves programming straight away. The digits are compared and
-  // discarded, never logged or published.
-  setup_status_("Entering programming");
-  keypad_function(FN_ENTER_PROGRAM, 0, [this](bool ok) {
-    if (!ok) {
-      forget_installer_code_();
-      setup_finish_(false, "The panel refused programming mode");
+  // Check the code the way a keypad does before it enters programming: a code check (D0) that
+  // the panel answers with user 255, the Go To Program Code. The panel checks the code; the
+  // ESP never reads the stored one. A wrong code never enters programming. The code is used
+  // once and forgotten.
+  std::string code = installer_code_;
+  forget_installer_code_();
+  setup_status_("Checking the installer code");
+  check_pin(code, 0, [this](bool ok, uint8_t user, uint8_t, uint8_t) {
+    if (!ok || user != 0xFF) {
+      setup_finish_(false, "Wrong installer code, nothing changed. Type it again and press Apply");
       return;
     }
-    in_program_ = true;
-    send_request_({0xA0, address_, 0x00, 0x01}, 0x60, [this](bool ok, const RxPacket *p) {
-      std::string code = installer_code_;
-      forget_installer_code_();  // one use only
-      // Feature 1 is stored two digits per byte, low nibble first (as in a PIN check); only the
-      // digits typed are compared (4-digit mode ignores the rest). Confirmed on an R8.
-      bool match = ok && p != nullptr && p->len >= 15 && (p->data[4] & 0xFF) == 0x01 && code.size() % 2 == 0;
-      for (size_t k = 0; match && k < code.size() / 2; k++) {
-        uint8_t a = code[2 * k] - '0', b = code[2 * k + 1] - '0';
-        match = (p->data[6 + k] & 0xFF) == (uint8_t) (a | b << 4);
-      }
-      std::fill(code.begin(), code.end(), '\0');
-      if (!match) {
-        setup_finish_(false, "Wrong installer code, nothing changed. Type it again and press Apply");
+    setup_status_("Entering programming");
+    keypad_function(FN_ENTER_PROGRAM, 0, [this](bool ok) {
+      if (!ok) {
+        setup_finish_(false, "The panel refused programming mode");
         return;
       }
+      in_program_ = true;
       setup_write_next_(0);
     });
   });
+  std::fill(code.begin(), code.end(), '\0');
 }
 
 void NetworXComponent::setup_write_next_(size_t i) {
