@@ -1283,6 +1283,12 @@ void NetworXComponent::setup_read_next_(size_t i) {
       setup_finish_(false, "Could not read panel feature " + std::to_string((int) f));
       return;
     }
+    // A write carries the whole 8-byte window. Only rewrite features that are exactly 8
+    // segments long (flags low nibble = segments - 1), so no neighbouring setting is touched.
+    if (((p->data[5] & 0xFF) & 0x0F) != 7) {
+      setup_finish_(false, "Panel feature " + std::to_string((int) f) + " has an unexpected layout; nothing changed");
+      return;
+    }
     auto &x = setup_features_[i];
     x.flags = p->data[5] & 0xFF;
     for (int k = 0; k < 8; k++)
