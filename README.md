@@ -150,7 +150,7 @@ time:
 networx:
   clock_sync:
     time_id: ha_time
-    max_drift: 30s      # minimum 30 s
+    max_drift: 10s      # default 10 s (at least 30 s on panels without settable seconds)
     min_interval: 1h    # at most one sync per hour for slow drift
     # timezone: Australia/Melbourne   # default: the time zone of the computer that builds the firmware
 ```
@@ -164,9 +164,10 @@ three checks in a row are more than `max_drift` off. A jump of 10 minutes or mor
 power loss) is fixed straight away; slow drift is fixed at most once per `min_interval`. Nothing
 is written while the clock is right, so the event log only gets a "clock set" entry when needed.
 
-The panel accepts hours and minutes over the bus but keeps counting its own seconds, so after a
-sync it is within 30 seconds of real time. That is why `max_drift` cannot go below 30 s. The
-`clock_drift` sensor shows the current difference. The **Sync panel clock** button syncs at once.
+On the Hills Reliance R8 the seconds are set too, so after a sync the panel is within about a
+second of real time. Other NX v2 panels only accept hours and minutes over the bus and keep
+counting their own seconds, so a sync there lands within 30 seconds, and `max_drift` is treated
+as at least 30 s. The `clock_drift` sensor shows the current difference. The **Sync panel clock** button syncs at once.
 Clock writes are only sent to NX v2 family panels (panel id 10–14), which includes the R8.
 
 ### Virtual zones
