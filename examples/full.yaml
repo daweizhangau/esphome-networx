@@ -69,7 +69,7 @@ networx:
 
   clock_sync:
     time_id: ha_time
-    max_drift: 30s       # sync when the panel clock is more than 30 s off (also catches DST)
+    max_drift: 10s       # sync when the panel clock is more than 10 s off (also catches DST)
 
   # Zones wired to the panel (or its own wireless sensors). Each gets a bypass switch.
   # zone_type / areas: panel settings written by "Apply zone setup" (see the README).

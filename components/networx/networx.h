@@ -224,10 +224,13 @@ class NetworXComponent : public Component {
   void apply_zone_setup();
   bool has_installer_code() const { return !installer_code_.empty(); }
   // weekday: 1 = Sunday .. 7 = Saturday
+  // second: 0..59, or -1 to keep the panel's own seconds (only set where the location is known).
   void set_clock(uint16_t year, uint8_t month, uint8_t day, uint8_t weekday, uint8_t hour, uint8_t minute,
-                 std::function<void(bool)> done = nullptr);
+                 int second = -1, std::function<void(bool)> done = nullptr);
   // Sets the panel clock from the configured time source now (rounded to the minute).
   void sync_clock_now();
+  // Panels whose seconds can be set over the bus (RAM 0x6D, confirmed on a Hills Reliance R8, id 10).
+  bool panel_has_seconds_() const { return panel_id_ == 10; }
 
   // ---- state for entities and add-ons ----
   bool partition_flag(uint8_t part, uint16_t idx) const { return (part_flags_[part][idx / 8] >> (idx % 8)) & 1; }

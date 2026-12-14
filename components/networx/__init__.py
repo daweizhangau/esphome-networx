@@ -174,10 +174,11 @@ CLOCK_SYNC_SCHEMA = cv.Schema(
     {
         cv.Required(CONF_TIME_ID): cv.use_id(time_.RealTimeClock),
         cv.Optional(CONF_AUTO, default=True): cv.boolean,
-        # The panel's seconds cannot be set over the bus, so a sync lands within 30 s.
-        cv.Optional(CONF_MAX_DRIFT, default="30s"): cv.All(
+        # Panels whose seconds can be set (R8) sync to about a second. On others only hours and
+        # minutes can be set, so the component never uses less than 30 s there.
+        cv.Optional(CONF_MAX_DRIFT, default="10s"): cv.All(
             cv.positive_time_period_seconds,
-            cv.Range(min=cv.TimePeriod(seconds=30)),
+            cv.Range(min=cv.TimePeriod(seconds=3)),
         ),
         cv.Optional(CONF_MIN_INTERVAL, default="1h"): cv.positive_time_period_milliseconds,
         # The panel's own time zone, fixed at compile time. Home Assistant (and any API

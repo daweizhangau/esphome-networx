@@ -1,5 +1,6 @@
 #include "networx.h"
 
+#include <algorithm>
 #include <cinttypes>
 #include <cmath>
 #include <cstring>
@@ -1016,6 +1017,9 @@ void NetworXComponent::publish_all_() {
         if (drift_valid_)
           v = drift_;
 #endif
+        // The panel reports whole seconds, so the drift flickers by one second; ignore that.
+        if (!std::isnan(v) && s.s->has_state() && std::fabs(s.s->state - v) <= 1)
+          continue;
         break;
     }
     if (std::isnan(v))
@@ -1400,7 +1404,7 @@ void NetworXComponent::setup_finish_(bool ok, const std::string &msg) {
 void NetworXComponent::request_system_status() { send_request_({0xA4, address_, 0x00}, 0x19, nullptr); }
 
 void NetworXComponent::set_clock(uint16_t year, uint8_t month, uint8_t day, uint8_t weekday, uint8_t hour,
-                                 uint8_t minute, std::function<void(bool)> cb) {
+                                 uint8_t minute, int second, std::function<void(bool)> cb) {
   // Raw RAM writes; the addresses are only known for the NX v2 family (panel id 10..14).
   auto fail = [cb]() {
     if (cb)
@@ -1417,25 +1421,48 @@ void NetworXComponent::set_clock(uint16_t year, uint8_t month, uint8_t day, uint
     fail();
     return;
   }
-  ESP_LOGI(TAG, "Setting panel clock to %04u-%02u-%02u %02u:%02u", year, month, day, hour, minute);
+  if (second > 59 || !panel_has_seconds_())
+    second = -1;
+  if (second >= 0)
+    ESP_LOGI(TAG, "Setting panel clock to %04u-%02u-%02u %02u:%02u:%02d", year, month, day, hour, minute, second);
+  else
+    ESP_LOGI(TAG, "Setting panel clock to %04u-%02u-%02u %02u:%02u", year, month, day, hour, minute);
   // E0: module, physical | write | RAM, location, segment count, 8 data bytes
   std::vector<uint8_t> date = {0xE0, address_, 0xB0, 0x70, 3, (uint8_t) ((month << 4) | weekday), day,
                                (uint8_t) (year - 2000), 0, 0, 0, 0, 0};
   std::vector<uint8_t> time = {0xE0, address_, 0xB0, 0x73, 2, hour, minute, 0, 0, 0, 0, 0, 0};
-  send_request_(std::move(date), 0x40, [this, time, cb](bool ok, const RxPacket *) {
-    if (!ok) {
-      ESP_LOGW(TAG, "Panel did not accept the date");
-      if (cb)
-        cb(false);
-      return;
-    }
-    send_request_(time, 0x40, [cb](bool ok, const RxPacket *) {
-      if (!ok)
-        ESP_LOGW(TAG, "Panel did not accept the time");
-      if (cb)
-        cb(ok);
+  auto write_date_time = [this, date, time, cb]() mutable {
+    send_request_(std::move(date), 0x40, [this, time, cb](bool ok, const RxPacket *) {
+      if (!ok) {
+        ESP_LOGW(TAG, "Panel did not accept the date");
+        if (cb)
+          cb(false);
+        return;
+      }
+      send_request_(time, 0x40, [cb](bool ok, const RxPacket *) {
+        if (!ok)
+          ESP_LOGW(TAG, "Panel did not accept the time");
+        if (cb)
+          cb(ok);
+      });
     });
-  });
+  };
+  if (second < 0) {
+    write_date_time();
+    return;
+  }
+  // Seconds first (RAM 0x6D on the R8): the panel then cannot roll its minute between the
+  // writes, because a sync is only started well away from the end of a minute.
+  send_request_({0xE0, address_, 0xB0, 0x6D, 1, (uint8_t) second, 0, 0, 0, 0, 0, 0, 0}, 0x40,
+                [write_date_time, cb](bool ok, const RxPacket *) mutable {
+                  if (!ok) {
+                    ESP_LOGW(TAG, "Panel did not accept the seconds");
+                    if (cb)
+                      cb(false);
+                    return;
+                  }
+                  write_date_time();
+                });
 }
 
 void NetworXComponent::read_log_entry_(uint8_t index) {
@@ -1585,7 +1612,19 @@ void NetworXComponent::sync_clock_now() {
     return;
   }
   int local_sec = (int) (((target % 60) + 60) % 60);
-  // Keep the panel's own seconds: choose the minute that puts the panel nearest local time.
+  bool with_seconds = panel_has_seconds_();
+  if (with_seconds) {
+    // The panel's seconds are set too. Stay away from the end of the local minute so that
+    // the writes cannot straddle a minute (or midnight) on either side.
+    if (local_sec >= 56 || local_sec < 1) {
+      sync_pending_ = true;
+      return;
+    }
+    target += 1;  // the writes take a few hundred milliseconds; land on the next second
+    local_sec += 1;
+  }
+  // Without seconds: keep the panel's own seconds, and choose the minute that puts the panel
+  // nearest local time. Either way, avoid the panel's own minute rollover.
   if (ptime_seen_ && millis() - ptime_ms_ < 3000) {
     int ps = (ptime_[0] + (millis() - ptime_ms_) / 1000) % 60;
     if (ps >= 58 || ps <= 1) {
@@ -1593,9 +1632,9 @@ void NetworXComponent::sync_clock_now() {
       return;
     }
     int diff = ps - local_sec;  // panel seconds minus local seconds
-    if (diff > 30)
+    if (!with_seconds && diff > 30)
       target -= 60;
-    else if (diff < -30)
+    else if (!with_seconds && diff < -30)
       target += 60;
   }
   int64_t t = target;
@@ -1607,7 +1646,7 @@ void NetworXComponent::sync_clock_now() {
   uint8_t weekday = (uint8_t) (((days % 7) + 7 + 4) % 7 + 1);  // 1970-01-01 was a Thursday; 1 = Sunday
   sync_pending_ = false;
   sync_in_flight_ = true;
-  set_clock(y, m, d, weekday, sod / 3600, (sod / 60) % 60, [this](bool ok) {
+  set_clock(y, m, d, weekday, sod / 3600, (sod / 60) % 60, with_seconds ? sod % 60 : -1, [this](bool ok) {
     sync_in_flight_ = false;
     last_sync_ms_ = millis();
     drift_strikes_ = 0;
@@ -1628,7 +1667,8 @@ void NetworXComponent::clock_sync_loop_() {
     drift_valid_ = true;
 #ifdef USE_SENSOR
     for (auto &s : sens_)
-      if (s.type == SENSOR_CLOCK_DRIFT && (!s.s->has_state() || s.s->state != drift))
+      // The panel reports whole seconds, so the drift flickers by one second; ignore that.
+      if (s.type == SENSOR_CLOCK_DRIFT && (!s.s->has_state() || std::fabs(s.s->state - drift) > 1))
         s.s->publish_state(drift);
 #endif
   }
@@ -1643,7 +1683,9 @@ void NetworXComponent::clock_sync_loop_() {
     return;
   last_strike_check_ = now;
   uint32_t abs_drift = (uint32_t) (drift < 0 ? -drift : drift);
-  if (abs_drift <= max_drift_s_) {
+  // Without settable seconds a sync only lands within 30 s, so never chase less than that.
+  uint32_t limit = panel_has_seconds_() ? max_drift_s_ : std::max<uint32_t>(max_drift_s_, 30);
+  if (abs_drift <= limit) {
     drift_strikes_ = 0;
     return;
   }
